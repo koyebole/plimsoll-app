@@ -429,6 +429,44 @@ describe("estimateFee", () => {
     const fee = await estimateFee(op, server, config.networkPassphrase);
     expect(fee).toBe(250);
   });
+
+  it("caches successful estimates for the same operation", async () => {
+    const client = new PlimsollContracts(config);
+    const simulate = vi.spyOn(client.server, "simulateTransaction").mockResolvedValue(simSuccess());
+    const op = client.ledger.call("get_asset", nativeToScVal(sac, { type: "address" }));
+
+    expect(await client.estimateFee(op)).toBe(100);
+    expect(await client.estimateFee(op)).toBe(100);
+    expect(simulate).toHaveBeenCalledOnce();
+
+    client.clearFeeCache();
+    expect(await client.estimateFee(op)).toBe(100);
+    expect(simulate).toHaveBeenCalledTimes(2);
+  });
+
+  it("simulates again for a different operation", async () => {
+    const client = new PlimsollContracts(config);
+    const simulate = vi.spyOn(client.server, "simulateTransaction").mockResolvedValue(simSuccess());
+    const opA = client.ledger.call("get_asset", nativeToScVal(sac, { type: "address" }));
+    const opB = client.ledger.call("get_supply", nativeToScVal(sac, { type: "address" }));
+
+    expect(await client.estimateFee(opA)).toBe(100);
+    expect(await client.estimateFee(opB)).toBe(100);
+    expect(simulate).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not cache failed estimates", async () => {
+    const client = new PlimsollContracts(config);
+    const simulate = vi
+      .spyOn(client.server, "simulateTransaction")
+      .mockResolvedValueOnce(simError("Simulation failed"))
+      .mockResolvedValue(simSuccess());
+    const op = client.ledger.call("get_asset", nativeToScVal(sac, { type: "address" }));
+
+    expect(await client.estimateFee(op)).toBe(0);
+    expect(await client.estimateFee(op)).toBe(100);
+    expect(simulate).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("getAssetMetadata", () => {
