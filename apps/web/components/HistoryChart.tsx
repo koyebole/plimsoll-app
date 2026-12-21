@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+
 function bpsPct(bps: number, decimals = 2): string {
   return `${(bps / 100).toFixed(decimals)}%`;
 }
@@ -27,7 +29,18 @@ function formatUtcFull(epochSecs: number): string {
   return new Date(epochSecs * 1000).toISOString().replace("T", " ").slice(0, 19) + " UTC";
 }
 
+/** Exact reading for a point: timestamp, percentage to 2 decimals, and basis points. */
+export function pointTooltip(point: HistoryPoint): { date: string; percent: string; bps: string } {
+  return {
+    date: formatUtcFull(point.t),
+    percent: bpsPct(point.bps, 2),
+    bps: `${point.bps} bps`,
+  };
+}
+
 export function HistoryChart({ points }: { points: HistoryPoint[] }) {
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+
   if (points.length === 0) return null;
 
   const minT = points[0]!.t;
@@ -60,140 +73,212 @@ export function HistoryChart({ points }: { points: HistoryPoint[] }) {
           Math.round((i / (tickCount - 1)) * (points.length - 1)),
         );
 
+  const active = activeIndex === null ? null : (points[activeIndex] ?? null);
+  const activeX = active ? xOf(active.t) : 0;
+  const activeY = active ? yOf(active.bps) : 0;
+  const activeFrac = activeX / W;
+  const tooltipTransform =
+    activeFrac < 0.25
+      ? "translate(-10%, -100%)"
+      : activeFrac > 0.75
+        ? "translate(-90%, -100%)"
+        : "translate(-50%, -100%)";
+
   return (
     <div className="history-chart">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        width={W}
-        height={H}
-        role="img"
-        aria-label="Coverage history chart (UTC)"
-      >
-        <defs>
-          <linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--sea)" stopOpacity="0.25" />
-            <stop offset="100%" stopColor="var(--sea)" stopOpacity="0.03" />
-          </linearGradient>
-          <clipPath id="chart-clip">
-            <rect x={PAD.left} y={PAD.top} width={INNER_W} height={INNER_H} />
-          </clipPath>
-        </defs>
+      <div className="history-chart-plot">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          width={W}
+          height={H}
+          role="img"
+          aria-label="Coverage history chart (UTC)"
+        >
+          <defs>
+            <linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--sea)" stopOpacity="0.25" />
+              <stop offset="100%" stopColor="var(--sea)" stopOpacity="0.03" />
+            </linearGradient>
+            <clipPath id="chart-clip">
+              <rect x={PAD.left} y={PAD.top} width={INNER_W} height={INNER_H} />
+            </clipPath>
+          </defs>
 
-        {/* Y grid lines + labels */}
-        {yTicks.map((bps) => {
-          const y = yOf(bps).toFixed(1);
-          return (
-            <g key={bps}>
-              <line
-                x1={PAD.left}
-                y1={y}
-                x2={PAD.left + INNER_W}
-                y2={y}
-                stroke="var(--line)"
-                strokeWidth="1"
+          {/* Y grid lines + labels */}
+          {yTicks.map((bps) => {
+            const y = yOf(bps).toFixed(1);
+            return (
+              <g key={bps}>
+                <line
+                  x1={PAD.left}
+                  y1={y}
+                  x2={PAD.left + INNER_W}
+                  y2={y}
+                  stroke="var(--line)"
+                  strokeWidth="1"
+                />
+                <text
+                  x={PAD.left - 6}
+                  y={y}
+                  textAnchor="end"
+                  dominantBaseline="middle"
+                  fontSize="11"
+                  fill="var(--ink-3)"
+                >
+                  {bpsPct(bps, 0)}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* 100% backed reference line */}
+          <line
+            x1={PAD.left}
+            y1={yOf(10_000).toFixed(1)}
+            x2={PAD.left + INNER_W}
+            y2={yOf(10_000).toFixed(1)}
+            stroke="var(--ok)"
+            strokeWidth="1"
+            strokeDasharray="4 3"
+            opacity="0.6"
+          />
+
+          {/* Area fill */}
+          <path d={areaD} fill="url(#chart-fill)" clipPath="url(#chart-clip)" />
+
+          {/* Line */}
+          <path
+            d={pathD}
+            fill="none"
+            stroke="var(--sea)"
+            strokeWidth="2"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            clipPath="url(#chart-clip)"
+          />
+
+          {/* Hover guide line */}
+          {active ? (
+            <line
+              x1={activeX.toFixed(1)}
+              y1={PAD.top}
+              x2={activeX.toFixed(1)}
+              y2={PAD.top + INNER_H}
+              stroke="var(--line)"
+              strokeWidth="1"
+              strokeDasharray="2 2"
+            />
+          ) : null}
+
+          {/* Data points */}
+          {points.map((p, i) => (
+            <circle
+              key={`${p.t}-${i}`}
+              cx={xOf(p.t).toFixed(1)}
+              cy={yOf(p.bps).toFixed(1)}
+              r={activeIndex === i ? "4.5" : "3"}
+              fill="var(--sea)"
+            >
+              <title>
+                {formatUtcFull(p.t)}: {bpsPct(p.bps)} ({p.bps} bps)
+              </title>
+            </circle>
+          ))}
+
+          {/* Invisible hit targets: larger hover area and keyboard focusable */}
+          {points.map((p, i) => {
+            const tip = pointTooltip(p);
+            return (
+              <circle
+                key={`hit-${p.t}-${i}`}
+                className="chart-hit"
+                cx={xOf(p.t).toFixed(1)}
+                cy={yOf(p.bps).toFixed(1)}
+                r="12"
+                fill="transparent"
+                tabIndex={0}
+                aria-label={`${tip.date}: ${tip.percent} (${tip.bps})`}
+                onMouseEnter={() => setActiveIndex(i)}
+                onMouseLeave={() => setActiveIndex((cur) => (cur === i ? null : cur))}
+                onFocus={() => setActiveIndex(i)}
+                onBlur={() => setActiveIndex((cur) => (cur === i ? null : cur))}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    setActiveIndex(null);
+                    event.currentTarget.blur();
+                  }
+                }}
               />
+            );
+          })}
+
+          {/* X axis ticks */}
+          {xTickIndices.map((idx) => {
+            const p = points[idx]!;
+            const x = xOf(p.t).toFixed(1);
+            return (
               <text
-                x={PAD.left - 6}
-                y={y}
-                textAnchor="end"
-                dominantBaseline="middle"
+                key={idx}
+                x={x}
+                y={PAD.top + INNER_H + 16}
+                textAnchor="middle"
                 fontSize="11"
                 fill="var(--ink-3)"
               >
-                {bpsPct(bps, 0)}
+                {formatUtcDate(p.t)}
               </text>
-            </g>
-          );
-        })}
+            );
+          })}
 
-        {/* 100% backed reference line */}
-        <line
-          x1={PAD.left}
-          y1={yOf(10_000).toFixed(1)}
-          x2={PAD.left + INNER_W}
-          y2={yOf(10_000).toFixed(1)}
-          stroke="var(--ok)"
-          strokeWidth="1"
-          strokeDasharray="4 3"
-          opacity="0.6"
-        />
-
-        {/* Area fill */}
-        <path d={areaD} fill="url(#chart-fill)" clipPath="url(#chart-clip)" />
-
-        {/* Line */}
-        <path
-          d={pathD}
-          fill="none"
-          stroke="var(--sea)"
-          strokeWidth="2"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-          clipPath="url(#chart-clip)"
-        />
-
-        {/* Data points */}
-        {points.map((p) => (
-          <circle
-            key={p.t}
-            cx={xOf(p.t).toFixed(1)}
-            cy={yOf(p.bps).toFixed(1)}
-            r="3"
-            fill="var(--sea)"
+          {/* X axis label — UTC marker */}
+          <text
+            x={PAD.left + INNER_W}
+            y={PAD.top + INNER_H + 32}
+            textAnchor="end"
+            fontSize="10"
+            fill="var(--ink-3)"
           >
-            <title>
-              {formatUtcFull(p.t)}: {bpsPct(p.bps)}
-            </title>
-          </circle>
-        ))}
+            UTC
+          </text>
 
-        {/* X axis ticks */}
-        {xTickIndices.map((idx) => {
-          const p = points[idx]!;
-          const x = xOf(p.t).toFixed(1);
-          return (
-            <text
-              key={idx}
-              x={x}
-              y={PAD.top + INNER_H + 16}
-              textAnchor="middle"
-              fontSize="11"
-              fill="var(--ink-3)"
-            >
-              {formatUtcDate(p.t)}
-            </text>
-          );
-        })}
+          {/* Axes */}
+          <line
+            x1={PAD.left}
+            y1={PAD.top}
+            x2={PAD.left}
+            y2={PAD.top + INNER_H}
+            stroke="var(--line)"
+            strokeWidth="1"
+          />
+          <line
+            x1={PAD.left}
+            y1={PAD.top + INNER_H}
+            x2={PAD.left + INNER_W}
+            y2={PAD.top + INNER_H}
+            stroke="var(--line)"
+            strokeWidth="1"
+          />
+        </svg>
 
-        {/* X axis label — UTC marker */}
-        <text
-          x={PAD.left + INNER_W}
-          y={PAD.top + INNER_H + 32}
-          textAnchor="end"
-          fontSize="10"
-          fill="var(--ink-3)"
-        >
-          UTC
-        </text>
-
-        {/* Axes */}
-        <line
-          x1={PAD.left}
-          y1={PAD.top}
-          x2={PAD.left}
-          y2={PAD.top + INNER_H}
-          stroke="var(--line)"
-          strokeWidth="1"
-        />
-        <line
-          x1={PAD.left}
-          y1={PAD.top + INNER_H}
-          x2={PAD.left + INNER_W}
-          y2={PAD.top + INNER_H}
-          stroke="var(--line)"
-          strokeWidth="1"
-        />
-      </svg>
+        {active ? (
+          <div
+            className="chart-tooltip"
+            role="tooltip"
+            style={{
+              left: `${(activeX / W) * 100}%`,
+              top: `${(activeY / H) * 100}%`,
+              transform: tooltipTransform,
+            }}
+          >
+            <div className="chart-tooltip-date">{formatUtcFull(active.t)}</div>
+            <div className="chart-tooltip-value">{bpsPct(active.bps, 2)}</div>
+            <div className="chart-tooltip-sub">{active.bps} bps</div>
+          </div>
+        ) : null}
+      </div>
+      <span className="sr-only" role="status" aria-live="polite">
+        {active ? `${formatUtcFull(active.t)}: ${bpsPct(active.bps, 2)} (${active.bps} bps)` : ""}
+      </span>
     </div>
   );
 }

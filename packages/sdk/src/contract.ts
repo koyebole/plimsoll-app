@@ -48,6 +48,17 @@ export class ContractCallError extends Error {
   }
 }
 
+/** How long a successful fee estimate stays cached, in milliseconds. */
+const FEE_CACHE_TTL_MS = 60_000;
+
+/** Upper bound on cached fee estimates kept per client. */
+const FEE_CACHE_MAX_ENTRIES = 200;
+
+interface FeeCacheEntry {
+  fee: number;
+  expiresAt: number;
+}
+
 /** Fee and validity window for a prepared transaction. Defaults: BASE_FEE, 300 seconds. */
 export interface PrepareOptions {
   /** Base fee per operation in stroops, as a string or number. */
@@ -203,6 +214,7 @@ export interface ReservePostArgs {
 /** Shared RPC plumbing: simulated reads and prepared (unsigned) transactions. */
 export abstract class ContractClient {
   private _server: rpc.Server | undefined;
+  private readonly feeCache = new Map<string, FeeCacheEntry>();
 
   constructor(protected readonly network: NetworkConfig) {
     this._server = undefined;
@@ -255,11 +267,65 @@ export abstract class ContractClient {
   /**
    * Estimates the resource fee in stroops for an operation using simulation.
    *
+   * Successful estimates are cached per client for {@link FEE_CACHE_TTL_MS}
+   * so repeated calls for the same operation do not simulate again. Failed
+   * simulations are not cached.
+   *
    * @param operation The operation to simulate.
    * @returns The resource fee in stroops, or 0 on simulation error.
    */
   async estimateFee(operation: xdr.Operation): Promise<number> {
-    return estimateFee(operation, this.server, this.network.networkPassphrase);
+    const key = `${this.network.networkPassphrase}:${operation.toXDR("base64")}`;
+    const now = Date.now();
+    const cached = this.feeCache.get(key);
+    if (cached && cached.expiresAt > now) {
+      return cached.fee;
+    }
+    if (cached) this.feeCache.delete(key);
+
+    const fee = await simulateResourceFee(operation, this.server, this.network.networkPassphrase);
+    if (fee !== null) {
+      this.feeCache.set(key, { fee, expiresAt: now + FEE_CACHE_TTL_MS });
+      if (this.feeCache.size > FEE_CACHE_MAX_ENTRIES) {
+        const oldest = this.feeCache.keys().next().value;
+        if (oldest !== undefined) this.feeCache.delete(oldest);
+      }
+      return fee;
+    }
+    return 0;
+  }
+
+  /** Clears every cached fee estimate for this client. */
+  clearFeeCache(): void {
+    this.feeCache.clear();
+  }
+}
+
+/**
+ * Simulates an operation and returns its resource fee in stroops. Returns
+ * `null` when the simulation fails or the RPC throws, so callers can tell a
+ * failed estimate (not cached) from a real fee of 0.
+ */
+async function simulateResourceFee(
+  operation: xdr.Operation,
+  server: rpc.Server,
+  networkPassphrase: string,
+): Promise<number | null> {
+  try {
+    const tx = new TransactionBuilder(new Account(READ_SOURCE, "0"), {
+      fee: BASE_FEE,
+      networkPassphrase,
+    })
+      .addOperation(operation)
+      .setTimeout(30)
+      .build();
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) {
+      return null;
+    }
+    return Number(sim.minResourceFee ?? 0);
+  } catch {
+    return null;
   }
 }
 
@@ -287,18 +353,8 @@ export async function estimateFee(
         allowHttp: TESTNET.rpcUrl.startsWith("http://"),
       });
     const passphrase = networkPassphrase ?? TESTNET.networkPassphrase;
-    const tx = new TransactionBuilder(new Account(READ_SOURCE, "0"), {
-      fee: BASE_FEE,
-      networkPassphrase: passphrase,
-    })
-      .addOperation(operation)
-      .setTimeout(30)
-      .build();
-    const sim = await s.simulateTransaction(tx);
-    if (rpc.Api.isSimulationError(sim)) {
-      return 0;
-    }
-    return Number(sim.minResourceFee ?? 0);
+    const fee = await simulateResourceFee(operation, s, passphrase);
+    return fee ?? 0;
   } catch {
     return 0;
   }

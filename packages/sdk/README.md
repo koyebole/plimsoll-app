@@ -88,7 +88,8 @@ console.log(ok ? "accept" : "refuse");
 `reporterRegistryId`). A failed simulation throws `ContractCallError`.
 To estimate resource fees before signing, use `estimateFee(operation)` or
 `plimsoll.estimateFee(operation)`, which returns the fee in stroops or `0` on
-simulation failure.
+simulation failure. The client caches successful estimates for 60 seconds per
+operation, so repeated calls do not simulate again; `clearFeeCache()` clears it.
 
 ## Query the indexer
 
