@@ -8,6 +8,7 @@ import { assetFromSearch } from "@/lib/asset-query";
 import { config, explorer } from "@/lib/config";
 import { loadIndexerStatus, type IndexerStatus } from "@/lib/data";
 import { handleGlobalShortcut } from "@/lib/keyboard-shortcuts";
+import { readSidebarCollapsed, writeSidebarCollapsed } from "@/lib/sidebar";
 import { toggleTheme } from "@/lib/theme";
 import { SearchPalette } from "./SearchPalette";
 import { ShortcutDialog } from "./ShortcutDialog";
@@ -26,6 +27,71 @@ const NAV = [
 ];
 
 const DOCS_URL = "https://plimsoll-protocol.gitbook.io/plimsoll-protocol-docs/";
+
+function isCurrent(path: string | null, href: string): boolean {
+  return path === href || (href !== "/" && Boolean(path?.startsWith(href)));
+}
+
+export function Sidebar() {
+  const path = usePathname();
+  const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saved = readSidebarCollapsed(window.localStorage);
+    if (saved !== null) setCollapsed(saved);
+  }, []);
+
+  const toggle = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined") {
+        writeSidebarCollapsed(window.localStorage, next);
+      }
+      return next;
+    });
+  };
+
+  return (
+    <aside
+      className="site-sidebar"
+      data-collapsed={collapsed ? "true" : "false"}
+      aria-label="Sidebar"
+    >
+      <button
+        type="button"
+        className="sidebar-toggle"
+        onClick={toggle}
+        aria-expanded={!collapsed}
+        aria-controls="sidebar-nav"
+        aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
+        title={collapsed ? "Expand navigation" : "Collapse navigation"}
+      >
+        <span aria-hidden="true">{collapsed ? "»" : "«"}</span>
+        {!collapsed ? <span className="sidebar-toggle-label">Collapse</span> : null}
+      </button>
+      <nav
+        id="sidebar-nav"
+        className="sidebar-nav"
+        aria-label="Main navigation"
+        hidden={collapsed}
+      >
+        {NAV.map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            aria-current={isCurrent(path, item.href) ? "page" : undefined}
+          >
+            {item.label}
+          </Link>
+        ))}
+        <a href={DOCS_URL} target="_blank" rel="noreferrer">
+          Docs
+        </a>
+      </nav>
+    </aside>
+  );
+}
 
 export function Header() {
   const path = usePathname();
@@ -151,17 +217,6 @@ export function Header() {
           ) : null}
         </form>
         <SearchPalette />
-        <button
-          ref={button}
-          type="button"
-          className="nav-toggle secondary"
-          aria-expanded={open}
-          aria-controls="site-nav"
-          onClick={() => setOpen((o) => !o)}
-        >
-          {open ? "Close" : "Menu"}
-          <span className="sr-only"> navigation</span>
-        </button>
         <div className="header-actions">
           <ThemeToggle />
           <button
@@ -187,11 +242,7 @@ export function Header() {
             <Link
               key={item.href}
               href={item.href}
-              aria-current={
-                path === item.href || (item.href !== "/" && path?.startsWith(item.href))
-                  ? "page"
-                  : undefined
-              }
+              aria-current={isCurrent(path, item.href) ? "page" : undefined}
             >
               {item.label}
             </Link>

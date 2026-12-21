@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-import { Footer, Header } from "./SiteChrome";
+import { Footer, Header, Sidebar } from "./SiteChrome";
 
 export function SiteFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -18,9 +18,12 @@ export function SiteFrame({ children }: { children: ReactNode }) {
           <Header />
         </>
       ) : null}
-      <main id="main-content" className={embedded ? "widget-main" : undefined} tabIndex={-1}>
-        <div className={embedded ? "widget-wrap" : "wrap"}>{children}</div>
-      </main>
+      <div className={embedded ? undefined : "site-shell"}>
+        {!embedded ? <Sidebar /> : null}
+        <main id="main-content" className={embedded ? "widget-main" : undefined} tabIndex={-1}>
+          <div className={embedded ? "widget-wrap" : "wrap"}>{children}</div>
+        </main>
+      </div>
       {!embedded ? <Footer /> : null}
     </>
   );
