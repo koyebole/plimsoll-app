@@ -140,7 +140,7 @@ export default function ReporterAnalyticsClient({ address }: { address: string }
             <h2 id="reports-per-day">Reports per day</h2>
             <p className="sub">
               Number of reserve reports posted by this reporter, grouped by the report&apos;s as-of
-              date.
+              date. Hover or focus the chart to read exact values.
             </p>
             {barData.length > 0 ? (
               <ChartBar data={barData} height={280} />
@@ -154,6 +154,7 @@ export default function ReporterAnalyticsClient({ address }: { address: string }
             <p className="sub">
               Breakdown of reports by signer tier. Auditor-signed (tier 3) carries the highest
               assurance; transcribed (tier 1) is a third-party transcription of a document.
+              Hover or focus a slice to read exact values.
             </p>
             {pieData.length > 0 ? (
               <ChartPie

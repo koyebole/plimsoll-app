@@ -1532,6 +1532,55 @@ pre {
 .chart svg {
   background: transparent;
 }
+.chart-plot {
+  position: relative;
+}
+.compare-plot {
+  min-width: 520px;
+}
+.chart-canvas {
+  position: relative;
+  width: 100%;
+}
+.chart-canvas canvas {
+  display: block;
+  max-width: 100%;
+}
+.chart-canvas canvas:focus-visible,
+.chart-plot svg:focus-visible {
+  outline: 2px solid var(--sea);
+  outline-offset: 2px;
+}
+.chart-tooltip {
+  position: absolute;
+  z-index: 5;
+  transform: translate(-50%, calc(-100% - 10px));
+  pointer-events: none;
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: 6px;
+  box-shadow: var(--shadow-md);
+  padding: 6px 9px;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  white-space: nowrap;
+  max-width: min(260px, calc(100vw - 24px));
+}
+.chart-tooltip-below {
+  transform: translate(-50%, 10px);
+}
+.chart-tooltip-title {
+  display: block;
+  font-weight: var(--weight-semibold);
+}
+.chart-tooltip-value {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+.chart-tooltip-sub {
+  display: block;
+  opacity: 0.85;
+}
 .legend {
   list-style: none;
   padding: 0;
