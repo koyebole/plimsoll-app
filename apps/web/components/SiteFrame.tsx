@@ -2,26 +2,36 @@
 
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { Sidebar } from "./Sidebar";
 import { Footer, Header } from "./SiteChrome";
 
 export function SiteFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const embedded = pathname === "/widget" || pathname === "/widget/";
 
+  if (embedded) {
+    return (
+      <main id="main-content" className="widget-main" tabIndex={-1}>
+        <div className="widget-wrap">{children}</div>
+      </main>
+    );
+  }
+
   return (
     <>
-      {!embedded ? (
-        <>
-          <a href="#main-content" className="skip-link">
-            Skip to main content
-          </a>
-          <Header />
-        </>
-      ) : null}
-      <main id="main-content" className={embedded ? "widget-main" : undefined} tabIndex={-1}>
-        <div className={embedded ? "widget-wrap" : "wrap"}>{children}</div>
-      </main>
-      {!embedded ? <Footer /> : null}
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+      <Header />
+      <div className="site-shell">
+        <Sidebar />
+        <div className="site-shell-main">
+          <main id="main-content" tabIndex={-1}>
+            <div className="wrap">{children}</div>
+          </main>
+          <Footer />
+        </div>
+      </div>
     </>
   );
 }

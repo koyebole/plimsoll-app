@@ -14,6 +14,7 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
+import { GasEstimateCache } from "./cache";
 import { RegistryError, describeError, parseContractErrorCode } from "./errors";
 import { TESTNET } from "./networks";
 import type {
@@ -62,6 +63,31 @@ export interface SubmitOptions {
   retries?: number;
   /** Delay before the first retry; doubles each time. Default 500. */
   retryDelayMs?: number;
+}
+
+/** Options for {@link estimateFee}. */
+export interface EstimateFeeOptions {
+  /**
+   * Cache used for successful estimates. The top-level `estimateFee` shares a
+   * module cache by default; each `ContractClient` has its own `feeCache`.
+   * Pass `false` to simulate every call.
+   */
+  cache?: GasEstimateCache | false;
+}
+
+/** Shared cache for the top-level {@link estimateFee} function. */
+const sharedFeeCache = new GasEstimateCache();
+
+/** Clear the shared fee-estimate cache used by the top-level `estimateFee`. */
+export function clearFeeEstimateCache(): void {
+  sharedFeeCache.clear();
+}
+
+/** Stable key for an operation on a network. */
+function feeCacheKey(operation: xdr.Operation, networkPassphrase: string): string {
+  const encoded: unknown = operation.toXDR("base64");
+  const body = typeof encoded === "string" ? encoded : String(encoded);
+  return `${networkPassphrase}:${body}`;
 }
 
 /** The SAC address of a classic asset on a given network. */
@@ -202,6 +228,8 @@ export interface ReservePostArgs {
 
 /** Shared RPC plumbing: simulated reads and prepared (unsigned) transactions. */
 export abstract class ContractClient {
+  /** Per-client cache of resource-fee estimates, keyed by operation and network. */
+  readonly feeCache = new GasEstimateCache();
   private _server: rpc.Server | undefined;
 
   constructor(protected readonly network: NetworkConfig) {
@@ -254,12 +282,40 @@ export abstract class ContractClient {
 
   /**
    * Estimates the resource fee in stroops for an operation using simulation.
+   * Results are cached per operation and network in `feeCache` so repeated
+   * calls do not simulate the same operation again.
    *
    * @param operation The operation to simulate.
    * @returns The resource fee in stroops, or 0 on simulation error.
    */
   async estimateFee(operation: xdr.Operation): Promise<number> {
-    return estimateFee(operation, this.server, this.network.networkPassphrase);
+    return estimateFee(operation, this.server, this.network.networkPassphrase, {
+      cache: this.feeCache,
+    });
+  }
+}
+
+/** Simulate one operation and return its fee, or null when simulation fails. */
+async function simulateFee(
+  operation: xdr.Operation,
+  server: rpc.Server,
+  networkPassphrase: string,
+): Promise<number | null> {
+  try {
+    const tx = new TransactionBuilder(new Account(READ_SOURCE, "0"), {
+      fee: BASE_FEE,
+      networkPassphrase,
+    })
+      .addOperation(operation)
+      .setTimeout(30)
+      .build();
+    const sim = await server.simulateTransaction(tx);
+    if (rpc.Api.isSimulationError(sim)) {
+      return null;
+    }
+    return Number(sim.minResourceFee ?? 0);
+  } catch {
+    return null;
   }
 }
 
@@ -268,40 +324,38 @@ export abstract class ContractClient {
  *
  * Calls `simulateTransaction` on the given server (or TESTNET by default)
  * and returns the resource fee (`minResourceFee`) in stroops.
- * Returns 0 on simulation error or RPC exception (never throws).
+ * Successful estimates are cached by operation and network passphrase for 60
+ * seconds, and concurrent identical calls share one simulation. Failed
+ * simulations are not cached. Returns 0 on simulation error or RPC exception
+ * (never throws).
  *
  * @param operation The operation to simulate.
  * @param server Optional RPC server instance to simulate on (defaults to TESTNET RPC).
  * @param networkPassphrase Optional network passphrase (defaults to TESTNET passphrase).
+ * @param options Optional cache settings; pass `{ cache: false }` to disable caching.
  * @returns The resource fee in stroops, or 0 on simulation error.
  */
 export async function estimateFee(
   operation: xdr.Operation,
   server?: rpc.Server,
   networkPassphrase?: string,
+  options: EstimateFeeOptions = {},
 ): Promise<number> {
-  try {
+  const passphrase = networkPassphrase ?? TESTNET.networkPassphrase;
+  const cache = options.cache === false ? null : (options.cache ?? sharedFeeCache);
+
+  const run = async (): Promise<number | null> => {
     const s =
       server ??
       new rpc.Server(TESTNET.rpcUrl, {
         allowHttp: TESTNET.rpcUrl.startsWith("http://"),
       });
-    const passphrase = networkPassphrase ?? TESTNET.networkPassphrase;
-    const tx = new TransactionBuilder(new Account(READ_SOURCE, "0"), {
-      fee: BASE_FEE,
-      networkPassphrase: passphrase,
-    })
-      .addOperation(operation)
-      .setTimeout(30)
-      .build();
-    const sim = await s.simulateTransaction(tx);
-    if (rpc.Api.isSimulationError(sim)) {
-      return 0;
-    }
-    return Number(sim.minResourceFee ?? 0);
-  } catch {
-    return 0;
-  }
+    return simulateFee(operation, s, passphrase);
+  };
+
+  if (!cache) return (await run()) ?? 0;
+  const fee = await cache.getOrSet(feeCacheKey(operation, passphrase), run);
+  return fee ?? 0;
 }
 
 /**

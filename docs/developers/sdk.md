@@ -62,8 +62,19 @@ environment variables.
 | `preparePostReserve({ reporter, sac, amount, asOf, docHash, docUri })` | unsigned XDR |
 | `prepareSetReporter(admin, reporter, role, name)` | unsigned XDR; `name` must be 1–64 UTF-8 bytes |
 | `prepareRevoke(admin, reporter)` | unsigned XDR |
-| `estimateFee(operation)` | resource fee in stroops via simulation, or `0` on error |
+| `estimateFee(operation)` | resource fee in stroops via simulation, or `0` on error; cached per operation, keyed by network |
+| `feeCache` | per-client `GasEstimateCache` (`get`, `set`, `delete`, `clear`) for fee estimates |
 | `submit(signedXdr)` | transaction hash, after it succeeds |
+
+### Gas estimate cache
+
+Fee estimates are cached for 60 seconds per operation and network passphrase so
+repeated calls do not simulate the same operation again. Concurrent calls for
+the same key share one in-flight simulation, and failed simulations are not
+cached. Use `new GasEstimateCache({ ttlMs, maxEntries })` to tune the cache, pass
+`{ cache: false }` as the fourth argument of `estimateFee` to bypass it, or call
+`clearFeeEstimateCache()` to clear the shared cache used by the top-level
+function. Each `ContractClient` owns its cache as `feeCache`.
 
 A failed simulation throws `ContractCallError`. For contract errors its `code`
 is the error number (undefined otherwise); compare it with the `LedgerError`,

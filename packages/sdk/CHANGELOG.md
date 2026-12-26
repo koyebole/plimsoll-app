@@ -8,6 +8,11 @@ format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `GasEstimateCache`: a time-limited, LRU cache for resource-fee estimates with
+  in-flight de-duplication. `estimateFee` caches successful simulations per
+  operation and network for 60 seconds; each `ContractClient` exposes its cache
+  as `feeCache`, and `clearFeeEstimateCache()` clears the shared top-level
+  cache. Pass `{ cache: false }` to disable caching for one call.
 - `IndexerClient.reconcileStatus(sac?)` reads `GET /v1/reconcile`, the last run
   of the indexer's state reconciler, optionally for one asset. A `404` from an
   indexer without the endpoint resolves to `null` rather than throwing.
